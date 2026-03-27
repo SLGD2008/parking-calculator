@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Calculatrice parking</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      background: #f5f5f5;
+      margin: 0;
+      padding: 20px;
+    }
+    .container {
+      max-width: 460px;
+      margin: 40px auto;
+      background: white;
+      border-radius: 20px;
+      padding: 24px;
+      box-shadow: 0 4px 20px rgba(0,0,0,0.08);
+    }
+    h1 {
+      margin-top: 0;
+      font-size: 28px;
+      color: #222;
+    }
+    p, ul {
+      color: #666;
+      font-size: 14px;
+    }
+    ul {
+      padding-left: 20px;
+      margin-top: 8px;
+      margin-bottom: 24px;
+    }
+    label {
+      display: block;
+      margin-bottom: 8px;
+      font-weight: bold;
+      color: #333;
+      font-size: 14px;
+    }
+    input, .box {
+      width: 100%;
+      box-sizing: border-box;
+      padding: 14px;
+      border-radius: 12px;
+      border: 1px solid #ccc;
+      margin-bottom: 18px;
+      font-size: 16px;
+      background: white;
+    }
+    .current-time {
+      background: #f3f3f3;
+    }
+    .price {
+      background: #111;
+      color: white;
+      font-size: 30px;
+      font-weight: bold;
+      text-align: center;
+    }
+    .error {
+      background: #ffeaea;
+      border: 1px solid #ffb3b3;
+      color: #a00000;
+      border-radius: 12px;
+      padding: 12px;
+      font-size: 14px;
+      display: none;
+      margin-top: 10px;
+    }
+    .details {
+      background: #f8f8f8;
+      border: 1px solid #e5e5e5;
+      border-radius: 12px;
+      padding: 14px;
+      font-size: 14px;
+      color: #333;
+      margin-top: 10px;
+      line-height: 1.5;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>Calculatrice parking</h1>
+
+    <label for="entryDate">Date d'entrée du véhicule</label>
+    <input type="date" id="entryDate" />
+
+    <label for="entryTime">Heure d'entrée du véhicule</label>
+    <input type="time" id="entryTime" />
+
+    <label>Date et heure actuelles</label>
+    <div class="box current-time" id="currentDateTime"></div>
+
+    <label>Tarif à payer</label>
+    <div class="box price" id="priceBox">--</div>
+
+    <div class="error" id="errorBox"></div>
+  </div>
+
+  <script>
+    const entryDateInput = document.getElementById("entryDate");
+    const entryTimeInput = document.getElementById("entryTime");
+    const currentDateTime = document.getElementById("currentDateTime");
+    const priceBox = document.getElementById("priceBox");
+    const errorBox = document.getElementById("errorBox");
+
+    function pad(num) {
+      return String(num).padStart(2, "0");
+    }
+
+    function formatDateTime(date) {
+      return date.toLocaleString("fr-FR");
+    }
+
+    function formatCurrency(value) {
+      return value.toLocaleString("fr-FR", {
+        style: "currency",
+        currency: "EUR"
+      });
+    }
+
+    function diffMinutes(a, b) {
+      return (b - a) / 60000;
+    }
+
+    function setDefaultValues() {
+      const now = new Date();
+      entryDateInput.value = now.toISOString().slice(0, 10);
+      entryTimeInput.value = pad(now.getHours()) + ":" + pad(now.getMinutes());
+    }
+
+    function isNight(date) {
+      const h = date.getHours();
+      const m = date.getMinutes();
+      const total = h * 60 + m;
+      return total < 420 || total >= 1020; // before 07:00 or from 17:00
+    }
+
+    function nextBoundary(date) {
+      const d = new Date(date);
+      const h = d.getHours();
+      const m = d.getMinutes();
+      const total = h * 60 + m;
+
+      let boundary = new Date(d);
+
+      if (total < 420) {
+        boundary.setHours(7, 0, 0, 0);
+      } else if (total < 1020) {
+        boundary.setHours(17, 0, 0, 0);
+      } else {
+        boundary.setDate(boundary.getDate() + 1);
+        boundary.setHours(7, 0, 0, 0);
+      }
+
+      return boundary;
+    }
+
+    function chargeDayMinutes(dayMinutes, cumulativeDayMinutes) {
+      let remaining = dayMinutes;
+      let total = 0;
+      let day15Slots050 = 0;
+      let day15Slots060 = 0;
+      let day15Slots070 = 0;
+      let currentCum = cumulativeDayMinutes;
+
+      while (remaining > 0) {
+        if (currentCum < 180) {
+          const available = 180 - currentCum;
+          const chunk = Math.min(remaining, available);
+          const slots = Math.ceil(chunk / 15);
+          total += slots * 0.5;
+          day15Slots050 += slots;
+          remaining -= chunk;
+          currentCum += chunk;
+        } else if (currentCum < 300) {
+          const available = 300 - currentCum;
+          const chunk = Math.min(remaining, available);
+          const slots = Math.ceil(chunk / 15);
+          total += slots * 0.6;
+          day15Slots060 += slots;
+          remaining -= chunk;
+          currentCum += chunk;
+        } else {
+          const chunk = remaining;
+          const slots = Math.ceil(chunk / 15);
+          total += slots * 0.7;
+          day15Slots070 += slots;
+          remaining = 0;
+          currentCum += chunk;
+        }
+      }
+
+      return {
+        total,
+        cumulativeDayMinutes: currentCum,
+        day15Slots050,
+        day15Slots060,
+        day15Slots070
+      };
+    }
+
+    function calculateParking() {
+      const now = new Date();
+      currentDateTime.textContent = formatDateTime(now);
+
+      const entryDate = entryDateInput.value;
+      const entryTime = entryTimeInput.value;
+
+      if (!entryDate || !entryTime) {
+        priceBox.textContent = "--";
+        errorBox.style.display = "block";
+        errorBox.textContent = "Veuillez saisir la date et l'heure d'entrée.";
+        return;
+      }
+
+      const entry = new Date(entryDate + "T" + entryTime + ":00");
+
+      if (isNaN(entry.getTime())) {
+        priceBox.textContent = "--";
+        errorBox.style.display = "block";
+        errorBox.textContent = "Date ou heure invalide.";
+        return;
+      }
+
+      if (entry > now) {
+        priceBox.textContent = "--";
+        errorBox.style.display = "block";
+        errorBox.textContent = "L'heure d'entrée ne peut pas être dans le futur.";
+        return;
+      }
+
+      errorBox.style.display = "none";
+
+      let cursor = new Date(entry);
+      let total = 0;
+      let cumulativeDayMinutes = 0;
+
+      let totalNightMinutes = 0;
+      let totalNightSlots = 0;
+      let day15Slots050 = 0;
+      let day15Slots060 = 0;
+      let day15Slots070 = 0;
+
+      while (cursor < now) {
+        const boundary = nextBoundary(cursor);
+        const segmentEnd = boundary < now ? boundary : now;
+        const minutes = diffMinutes(cursor, segmentEnd);
+
+        if (minutes <= 0) {
+          break;
+        }
+
+        if (isNight(cursor)) {
+          const slots = Math.ceil(minutes / 30);
+          total += slots * 0.4;
+          totalNightMinutes += minutes;
+          totalNightSlots += slots;
+        } else {
+          const dayCharge = chargeDayMinutes(minutes, cumulativeDayMinutes);
+          total += dayCharge.total;
+          cumulativeDayMinutes = dayCharge.cumulativeDayMinutes;
+          day15Slots050 += dayCharge.day15Slots050;
+          day15Slots060 += dayCharge.day15Slots060;
+          day15Slots070 += dayCharge.day15Slots070;
+        }
+
+        cursor = new Date(segmentEnd);
+      }
+
+      total += 3;
+      priceBox.textContent = formatCurrency(total);
+
+    }
+
+    entryDateInput.addEventListener("input", calculateParking);
+    entryTimeInput.addEventListener("input", calculateParking);
+
+    setDefaultValues();
+    calculateParking();
+    setInterval(calculateParking, 1000);
+  </script>
+</body>
+</html>
